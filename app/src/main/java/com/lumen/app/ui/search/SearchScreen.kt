@@ -33,12 +33,17 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -50,6 +55,8 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
@@ -92,6 +99,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -165,6 +173,10 @@ fun SearchScreen(
 
     var isSearchFieldFocused by remember { mutableStateOf(false) }
     var showFilterSheet by remember { mutableStateOf(false) }
+
+    // List <-> thumbnail-grid view of the results; the choice is remembered.
+    val uiPrefs = LocalContext.current.getSharedPreferences("lumen_ui", Context.MODE_PRIVATE)
+    var gridMode by remember { mutableStateOf(uiPrefs.getBoolean("search_grid", false)) }
 
     // Keep-access from an expired external recents row: single-file
     // ACTION_OPEN_DOCUMENT re-pick pre-aimed at the document's containing
@@ -370,6 +382,11 @@ fun SearchScreen(
                     query = query,
                     results = results,
                     isTruncated = isTruncated,
+                    gridMode = gridMode,
+                    onToggleGrid = {
+                        gridMode = !gridMode
+                        uiPrefs.edit().putBoolean("search_grid", gridMode).apply()
+                    },
                     // @spec LIB-REN-007
                     onResultDetails = { result ->
                         libraryViewModel.showDocumentDetailByUri(result.uri)
@@ -675,10 +692,24 @@ private fun ResultList(
     query: String,
     results: List<SearchResult>,
     isTruncated: Boolean,
+    gridMode: Boolean,
+    onToggleGrid: () -> Unit,
     onResultClick: (SearchResult) -> Unit,
     onResultDetails: (SearchResult) -> Unit = {},
 ) {
     val label = if (results.size == 1) "1 result" else "${results.size} results"
+    if (gridMode) {
+        ResultGrid(
+            query = query,
+            results = results,
+            label = label,
+            isTruncated = isTruncated,
+            onToggleGrid = onToggleGrid,
+            onResultClick = onResultClick,
+            onResultDetails = onResultDetails,
+        )
+        return
+    }
     // List<Long> rather than Set: autoSaver can round-trip it through the Bundle.
     var expandedDocIds by rememberSaveable { mutableStateOf(listOf<Long>()) }
     val entries = remember(results, expandedDocIds) {
@@ -687,12 +718,7 @@ private fun ResultList(
 
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item(key = "results-count") {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-            )
+            ResultsHeaderRow(label = label, gridMode = false, onToggleGrid = onToggleGrid)
         }
         itemsIndexed(entries, key = { _, entry -> entry.key }) { index, entry ->
             // Cap the stagger: an uncapped index * 20ms left rows scrolled to from
@@ -745,6 +771,209 @@ private fun ResultList(
                 )
             }
         }
+    }
+}
+
+// "N results" label with the list <-> thumbnails switch on the right.
+@Composable
+private fun ResultsHeaderRow(
+    label: String,
+    gridMode: Boolean,
+    onToggleGrid: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(vertical = 10.dp),
+        )
+        IconButton(onClick = onToggleGrid) {
+            Icon(
+                imageVector = if (gridMode) Icons.AutoMirrored.Filled.ViewList else Icons.Default.GridView,
+                contentDescription = if (gridMode) "Show results as a list" else "Show results as thumbnails",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+// Thumbnail view: one card per matched page — a large render of the page with
+// the match snippet underneath.
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ResultGrid(
+    query: String,
+    results: List<SearchResult>,
+    label: String,
+    isTruncated: Boolean,
+    onToggleGrid: () -> Unit,
+    onResultClick: (SearchResult) -> Unit,
+    onResultDetails: (SearchResult) -> Unit,
+) {
+    LazyVerticalGrid(
+        modifier = Modifier.fillMaxSize(),
+        columns = GridCells.Adaptive(minSize = 170.dp),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item(key = "results-count", span = { GridItemSpan(maxLineSpan) }) {
+            Box(modifier = Modifier.padding(horizontal = 0.dp)) {
+                ResultsHeaderRow(label = label, gridMode = true, onToggleGrid = onToggleGrid)
+            }
+        }
+        gridItems(results, key = { it.lineId }) { result ->
+            ResultGridCard(
+                result = result,
+                onClick = { onResultClick(result) },
+                onDetails = { onResultDetails(result) },
+            )
+        }
+        if (isTruncated) {
+            item(key = "truncated-footer", span = { GridItemSpan(maxLineSpan) }) {
+                Text(
+                    text = "Showing first 200 results, try a more specific query",
+                    style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 12.dp),
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ResultGridCard(
+    result: SearchResult,
+    onClick: () -> Unit,
+    onDetails: () -> Unit,
+) {
+    val haptic = LocalHapticFeedback.current
+    var showMenu by remember { mutableStateOf(false) }
+
+    Box {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            tonalElevation = 2.dp,
+            color = MaterialTheme.colorScheme.surface,
+        ) {
+            Column(
+                modifier = Modifier.combinedClickable(
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onClick()
+                    },
+                    onLongClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        showMenu = true
+                    },
+                ),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(0.78f)
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                ) {
+                    PdfThumbnail(
+                        uriString = result.uri,
+                        pageIndex = result.pageNumber,
+                        modifier = Modifier.fillMaxSize(),
+                        targetWidthPx = 420f,
+                        contentScale = ContentScale.Crop,
+                        alignment = Alignment.TopCenter,
+                    )
+                    Text(
+                        text = if (result.isFilenameMatch) "name" else "p. ${result.pageNumber + 1}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp)
+                            .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    )
+                    if (result.hitCount > 1) {
+                        Text(
+                            text = "×${result.hitCount}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(8.dp)
+                                .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                    Text(
+                        text = result.displayTitle,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = if (result.isFilenameMatch) {
+                            androidx.compose.ui.text.AnnotatedString(result.snippet)
+                        } else {
+                            buildHighlightedSnippet(
+                                snippet = result.snippet,
+                                highlights = result.snippetHighlights,
+                                highlightColor = AmberAccent.copy(alpha = 0.18f),
+                                highlightTextColor = MaterialTheme.colorScheme.onBackground,
+                            )
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (result.isOcr || result.isNoteMatch) {
+                        Spacer(Modifier.height(5.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (result.isOcr) {
+                                Text(
+                                    text = "OCR",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(4.dp))
+                                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                                )
+                            }
+                            if (result.isNoteMatch) NoteBadge()
+                        }
+                    }
+                }
+            }
+        }
+
+        SnippetContextMenu(
+            result = result,
+            expanded = showMenu,
+            onDismiss = { showMenu = false },
+            onOpen = onClick,
+            onDetails = onDetails,
+        )
     }
 }
 
