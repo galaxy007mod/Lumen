@@ -17,6 +17,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.artifex.mupdf.fitz.Matrix
@@ -31,10 +32,17 @@ fun PdfThumbnail(
     uriString: String,
     pageIndex: Int,
     modifier: Modifier = Modifier,
+    // Render width in pixels. The default (96) suits the small list thumbnails;
+    // the search-results grid asks for a larger render so the page is legible.
+    targetWidthPx: Float = 96f,
+    contentScale: ContentScale = ContentScale.Fit,
+    alignment: Alignment = Alignment.Center,
 ) {
     val context = LocalContext.current
-    val cacheKey = ThumbnailCache.key(uriString, pageIndex)
-    val bitmapState = produceState<Bitmap?>(initialValue = ThumbnailCache.get(cacheKey), uriString, pageIndex) {
+    val baseKey = ThumbnailCache.key(uriString, pageIndex)
+    val cacheKey = if (targetWidthPx == 96f) baseKey else "$baseKey@${targetWidthPx.toInt()}"
+
+    val bitmapState = produceState<Bitmap?>(initialValue = ThumbnailCache.get(cacheKey), uriString, pageIndex, targetWidthPx) {
         // produceState's backing state is not keyed — after a key change it still
         // holds the previous document's bitmap, so re-resolve from the cache here
         // rather than trusting `value`.
@@ -57,7 +65,7 @@ fun PdfThumbnail(
                     val pageWidthPts = bounds.x1 - bounds.x0
                     val pageHeightPts = bounds.y1 - bounds.y0
                     if (pageWidthPts <= 0f || pageHeightPts <= 0f) return@withMuPdfDocument null
-                    val targetPx = 96f
+                    val targetPx = targetWidthPx
                     val scale = (targetPx / pageWidthPts).coerceAtLeast(0.01f)
                     val matrix = Matrix(scale, scale)
                     // Share the global render permit; AndroidDrawDevice renders
@@ -79,6 +87,8 @@ fun PdfThumbnail(
             bitmap = bitmapState.value!!.asImageBitmap(),
             contentDescription = null,
             modifier = modifier,
+            contentScale = contentScale,
+            alignment = alignment,
         )
     } else {
         Box(

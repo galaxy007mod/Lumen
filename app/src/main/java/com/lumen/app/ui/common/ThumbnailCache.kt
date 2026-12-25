@@ -17,7 +17,7 @@ import androidx.collection.LruCache
  */
 object ThumbnailCache {
 
-    private const val MAX_BYTES = 24 * 1024 * 1024
+    private const val MAX_BYTES = 48 * 1024 * 1024
 
     private val cache = object : LruCache<String, Bitmap>(MAX_BYTES) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
