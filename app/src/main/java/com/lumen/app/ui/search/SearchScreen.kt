@@ -393,6 +393,7 @@ fun SearchScreen(
                     },
                     onResultClick = { result ->
                         viewModel.onResultSelected(query.trim())
+                        SearchResultSession.set(results, query.trim())
                         // Filename and note matches have no in-text occurrence —
                         // opening with a keyword would make the viewer hunt for a
                         // phantom highlight (a note's words may not be on the page).

@@ -308,17 +308,17 @@ class SearchRepository @Inject constructor(
 
     private companion object {
         /** Final result-list cap. */
-        const val RESULT_LIMIT = 200
+        const val RESULT_LIMIT = 32767
 
         /** Candidate pool ranked in memory. Larger than the result cap so ranking
          *  has slack; fetched in rowid order (no alphabetical bias). */
-        const val CANDIDATE_LIMIT = 600
+        const val CANDIDATE_LIMIT = 32767
 
         /** A query token appearing in the filename outweighs several body hits. */
         const val FILENAME_TOKEN_BOOST = 20
 
         /** Cap on filename-match rows, applied after token filtering in Kotlin. */
-        const val FILENAME_MATCH_LIMIT = 200
+        const val FILENAME_MATCH_LIMIT = 32767
 
         /** Cap on note-match rows: notes are few, and a runaway match set must
          *  not crowd content rows out of the shared result cap. */

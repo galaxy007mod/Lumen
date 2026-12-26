@@ -56,6 +56,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pin
@@ -124,6 +126,7 @@ import com.lumen.app.data.fs.ExternalAccessOffer
 import com.lumen.app.data.fs.ExternalAccessPickerTargets
 import com.lumen.app.data.fs.LumenPdfsFolder
 import com.lumen.app.domain.usecase.KeepExternalAccessUseCase
+import com.lumen.app.ui.search.SearchResultSession
 import com.lumen.app.ui.theme.LocalLumenDarkTheme
 import com.lumen.app.ui.theme.Terracotta
 import kotlinx.coroutines.Dispatchers
@@ -146,6 +149,9 @@ fun PdfViewerScreen(
     // a Failed/expired state (VIEW-EXT-010).
     deliveryId: Long = 0L,
     onBack: () -> Unit,
+    // Step to the previous/next PDF of the search the reader came from.
+    onOpenOtherPdf: (uri: String, page: Int, filename: String, keyword: String, occurrence: Int) -> Unit =
+        { _, _, _, _, _ -> },
     // A file rename changed the document's URI: the host replaces this nav
     // entry so the route arguments carry the new URI (LIB-REN-008).
     onRenamed: (newUri: String, newFilename: String, page: Int) -> Unit = { _, _, _ -> },
@@ -435,12 +441,19 @@ fun PdfViewerScreen(
     val canvasDivider = MaterialTheme.colorScheme.outlineVariant.toArgb()
     val statusBarColor = statusBarScrimColor.toArgb()
     var topBarHeightPx by remember { mutableIntStateOf(0) }
+    // Smallest bar height seen = the bar without its search / brightness rows.
+    var topBarBasePx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
     val topBarHeightDp = with(density) { topBarHeightPx.toDp() }
+    val topBarBaseDp = if (topBarBasePx > 0) with(density) { topBarBasePx.toDp() } else 66.dp
     val isFailed = documentState is PdfViewerViewModel.DocumentState.Failed
     val isLocked = documentState is PdfViewerViewModel.DocumentState.NeedsPassword && !showPasswordPrompt
+    // The page area keeps the SAME top inset whether the bar is shown or hidden —
+    // resizing the page view re-centres and re-lays-out the pages, which is what
+    // made them jump (and flicker) on every show/hide. It only grows while the
+    // in-document search row is open, a deliberate user action.
     val topChromePadding by animateDpAsState(
-        targetValue = if (showControls || isViewerSearchActive) topBarHeightDp else 0.dp,
+        targetValue = if (isViewerSearchActive) maxOf(topBarHeightDp, topBarBaseDp) else topBarBaseDp,
         animationSpec = tween(180),
         label = "viewer_top_chrome_padding",
     )
@@ -948,6 +961,135 @@ fun PdfViewerScreen(
             }
 
             if (!isFailed && !isLocked && parsedUriIsValid) {
+                val pillVisible = (showControls || isViewerSearchActive) && !scrollActivity
+                // Left: previous / next PDF of the search this document came from.
+                val sessionDocs = SearchResultSession.docs
+                val sessionIndex = remember(uri, sessionDocs) { SearchResultSession.indexOf(uri) }
+                if (sessionIndex >= 0 && sessionDocs.size > 1) {
+                    AnimatedVisibility(
+                        visible = pillVisible,
+                        modifier = Modifier.align(Alignment.BottomStart),
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                    ) {
+                        Surface(
+                            modifier = Modifier.padding(16.dp),
+                            shape = RoundedCornerShape(percent = 50),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            shadowElevation = 4.dp,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 4.dp),
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        SearchResultSession.neighbor(uri, -1)?.let {
+                                            onOpenOtherPdf(it.uri, it.page, it.filename, it.keyword, it.occurrence)
+                                        }
+                                    },
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Default.SkipPrevious,
+                                        contentDescription = "Previous PDF in results",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                Text(
+                                    text = "${sessionIndex + 1}/${sessionDocs.size}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 4.dp),
+                                )
+                                IconButton(
+                                    onClick = {
+                                        SearchResultSession.neighbor(uri, +1)?.let {
+                                            onOpenOtherPdf(it.uri, it.page, it.filename, it.keyword, it.occurrence)
+                                        }
+                                    },
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Default.SkipNext,
+                                        contentDescription = "Next PDF in results",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Right: previous / next match of the searched words inside this
+                // PDF. Without an active search there is nothing to step through,
+                // so the original zoom pill stays.
+                if (matchPages.isNotEmpty()) {
+                    AnimatedVisibility(
+                        visible = pillVisible,
+                        modifier = Modifier.align(Alignment.BottomEnd),
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                    ) {
+                        Surface(
+                            modifier = Modifier.padding(16.dp),
+                            shape = RoundedCornerShape(percent = 50),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            shadowElevation = 4.dp,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 4.dp),
+                            ) {
+                                val canStep = occurrenceTotal > 1
+                                IconButton(
+                                    onClick = {
+                                        viewModel.prevOccurrence()
+                                        showControls = true
+                                        controlsTouchTick++
+                                    },
+                                    enabled = canStep,
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Default.KeyboardArrowUp,
+                                        contentDescription = "Previous match",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                                Text(
+                                    text = "${occurrenceOrdinal.coerceAtLeast(1)}/${occurrenceTotal.coerceAtLeast(1)}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 4.dp),
+                                )
+                                IconButton(
+                                    onClick = {
+                                        viewModel.nextOccurrence()
+                                        showControls = true
+                                        controlsTouchTick++
+                                    },
+                                    enabled = canStep,
+                                    modifier = Modifier.size(40.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Default.KeyboardArrowDown,
+                                        contentDescription = "Next match",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
                 // Zoom pill: − · % · +. Tapping the percentage snaps back to 100%.
                 // One chrome lifecycle: the pill shows and fades with the top-bar
                 // controls, and yields to the fast-scroll thumb mid-scroll.
@@ -1016,6 +1158,7 @@ fun PdfViewerScreen(
                     }
                 }
                 }
+                            }
             }
 
             if (documentState is PdfViewerViewModel.DocumentState.Loading) {
@@ -1086,7 +1229,12 @@ fun PdfViewerScreen(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .onSizeChanged { topBarHeightPx = it.height }
+                    .onSizeChanged {
+                        topBarHeightPx = it.height
+                        if (it.height > 0 && (topBarBasePx == 0 || it.height < topBarBasePx)) {
+                            topBarBasePx = it.height
+                        }
+                    }
                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                 color = viewerChromeColor,
                 shadowElevation = 4.dp,

@@ -296,6 +296,7 @@ private fun LumenScaffold(
             composable(Screen.Library.route) {
                 LibraryScreen(
                     onOpenDocument = { uri, filename, page ->
+                        com.lumen.app.ui.search.SearchResultSession.clear()
                         navController.navigate(pdfViewerRoute(uri, page = page, filename = filename)) {
                             launchSingleTop = true
                         }
@@ -311,6 +312,7 @@ private fun LumenScaffold(
                         }
                     },
                     onOpenDocument = { uri, filename, page ->
+                        com.lumen.app.ui.search.SearchResultSession.clear()
                         navController.navigate(pdfViewerRoute(uri, page = page, filename = filename)) {
                             launchSingleTop = true
                         }
@@ -346,6 +348,16 @@ private fun LumenScaffold(
                     occurrence = occurrence,
                     deliveryId = deliveryId,
                     onBack = { navController.popBackStack() },
+                    // Previous/next PDF of the current search: replace this viewer
+                    // entry so Back still returns to the results.
+                    onOpenOtherPdf = { newUri, newPage, newFilename, newKeyword, newOcc ->
+                        navController.navigate(
+                            pdfViewerRoute(newUri, newPage, newFilename, newKeyword, newOcc)
+                        ) {
+                            popUpTo(PDF_VIEWER_ROUTE) { inclusive = true }
+                            launchSingleTop = true
+                        }
+                    },
                     // A file rename changed the URI: replace this entry so the
                     // route arguments carry the new identity — rotation and
                     // process restore reopen the renamed file.
