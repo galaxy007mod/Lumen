@@ -77,6 +77,7 @@ class PdfViewerViewModel @Inject constructor(
         /** Upper bound on the match-page navigation list per in-document search.
          *  Bounds the page list + lazy compute fan-out, not an up-front scan. */
         private const val MAX_MATCH_PAGES = 1000
+
     }
 
     // ── Document lifecycle ────────────────────────────────────────────────────

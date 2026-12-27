@@ -9,6 +9,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -227,7 +232,7 @@ private fun LumenScaffold(
 ) {
     Scaffold(
         bottomBar = {
-            if (currentRoute in tabRoutes) {
+            if (currentRoute in tabRoutes && !com.lumen.app.ui.search.SearchResultSession.swapInProgress) {
                 NavigationBar(containerColor = LumenChrome.container) {
                     tabs.forEach { tab ->
                         val selected = navBackStackEntry?.destination
@@ -325,6 +330,27 @@ private fun LumenScaffold(
             composable(Screen.Settings.route) { SettingsScreen(appliedNavLayout = layoutMode) }
             composable(
                 route = PDF_VIEWER_ROUTE,
+                // Previous/next PDF: the new document slides in from the side it was
+                // stepped toward while the old one slides out. Every other way of
+                // arriving keeps the NavHost default (null).
+                enterTransition = {
+                    if (initialState.destination.route == PDF_VIEWER_ROUTE) {
+                        val towards = if (com.lumen.app.ui.search.SearchResultSession.direction >= 0)
+                            AnimatedContentTransitionScope.SlideDirection.Left
+                        else AnimatedContentTransitionScope.SlideDirection.Right
+                        slideIntoContainer(towards, tween(280, easing = FastOutSlowInEasing)) +
+                            fadeIn(tween(280))
+                    } else null
+                },
+                exitTransition = {
+                    if (targetState.destination.route == PDF_VIEWER_ROUTE) {
+                        val towards = if (com.lumen.app.ui.search.SearchResultSession.direction >= 0)
+                            AnimatedContentTransitionScope.SlideDirection.Left
+                        else AnimatedContentTransitionScope.SlideDirection.Right
+                        slideOutOfContainer(towards, tween(280, easing = FastOutSlowInEasing)) +
+                            fadeOut(tween(200))
+                    } else null
+                },
                 arguments = listOf(
                     navArgument("uri") { type = NavType.StringType; defaultValue = "" },
                     navArgument("page") { type = NavType.IntType; defaultValue = 0 },

@@ -100,8 +100,12 @@ class PdfDocumentView @JvmOverloads constructor(
     private val cacheMaxBytes: Int = run {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
         val largeClassMb = am?.largeMemoryClass ?: 96
-        val quarterMb = (largeClassMb * 0.25f).toInt()
-        quarterMb.coerceIn(CACHE_FLOOR_MB, CACHE_CEIL_MB) * 1024 * 1024
+        // Half the large-heap class (was a quarter, capped at 96 MB). Two page images
+        // that are partly on screen plus their neighbours must fit at the same time;
+        // with a smaller cache every new render pushed out another visible page, which
+        // was then redrawn at once — the half-visible page flickered while scrolling.
+        val halfMb = (largeClassMb * 0.5f).toInt()
+        halfMb.coerceIn(CACHE_FLOOR_MB, CACHE_CEIL_MB) * 1024 * 1024
     }
 
     /**
@@ -112,7 +116,7 @@ class PdfDocumentView @JvmOverloads constructor(
      * at 32 MB (≈ 8 MP ARGB_8888) on larger devices where the budget is generous.
      */
     private val maxBitmapBytes: Int =
-        (cacheMaxBytes * 0.45f).toInt().coerceAtMost(32 * 1024 * 1024)
+        (cacheMaxBytes * 0.6f).toInt().coerceAtMost(32 * 1024 * 1024)
 
     /** Per-(page, scaleBucket) bitmap cache. Sized in bytes. */
     private val bitmapCache: LruCache<CacheKey, Bitmap> =
@@ -726,11 +730,9 @@ class PdfDocumentView @JvmOverloads constructor(
         val drawn = regionSpec
         val bmp = regionBitmap
         var upToDate = false
-        // The stale slot keeps drawing while panning (its dst rect comes from its own
-        // region), so text stays sharp where it covers instead of snapping back to the
-        // soft whole-page bitmap and then sharpening again — that sharp/soft toggling
-        // was the residual flicker on dense small-font pages.
-        if (drawn != null && drawn.pageIndex == pageIndex && bmp != null && !bmp.isRecycled) {
+        if (drawn != null && drawn.pageIndex == pageIndex && bmp != null && !bmp.isRecycled &&
+            OversizedPageMath.covers(drawn.region, visible)
+        ) {
             tmpRect.set(
                 docRect.left + drawn.region.left,
                 docRect.top + drawn.region.top,
@@ -739,7 +741,7 @@ class PdfDocumentView @JvmOverloads constructor(
             )
             matrix.mapRect(tmpRect)
             canvas.drawBitmap(bmp, null, tmpRect, bitmapPaint)
-            upToDate = drawn.scale == desired && OversizedPageMath.covers(drawn.region, visible)
+            upToDate = drawn.scale == desired
         }
         if (!upToDate) scheduleRegionRender(pageIndex, desired, visible)
     }
@@ -787,20 +789,12 @@ class PdfDocumentView @JvmOverloads constructor(
 
     private fun drawAnyAvailableBitmap(canvas: Canvas, pageIndex: Int, screenRect: RectF) {
         val snapshot = bitmapCache.snapshot()
-        // Prefer the bitmap whose scale is closest to what is wanted, so the
-        // stand-in never alternates between a sharp and a blurry render.
-        val wanted = scaleBucketFor(currentZoom())
-        var best: Bitmap? = null
-        var bestDist = Int.MAX_VALUE
         for ((k, v) in snapshot) {
-            if (k.pageIndex != pageIndex || v.isRecycled) continue
-            val d = kotlin.math.abs(k.scaleBucket - wanted)
-            if (d < bestDist) {
-                bestDist = d
-                best = v
+            if (k.pageIndex == pageIndex && !v.isRecycled) {
+                canvas.drawBitmap(v, null, screenRect, bitmapPaint)
+                return
             }
         }
-        best?.let { canvas.drawBitmap(it, null, screenRect, bitmapPaint) }
     }
 
     private fun drawHighlightsForPage(canvas: Canvas, pageIndex: Int, docPageRect: RectF) {
@@ -1801,7 +1795,7 @@ class PdfDocumentView @JvmOverloads constructor(
         /** Device-aware cache band, in MB (see [cacheMaxBytes]). Floor keeps a
          *  small-heap device usable; ceiling caps the standing native allocation. */
         private const val CACHE_FLOOR_MB = 24
-        private const val CACHE_CEIL_MB = 96
+        private const val CACHE_CEIL_MB = 512
 
         /** Hard cap on either bitmap dimension. */
         private const val MAX_DIM = 4096f

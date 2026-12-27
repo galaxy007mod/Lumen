@@ -495,6 +495,15 @@ fun PdfViewerScreen(
         }
     }
 
+    // A previous/next-PDF swap has landed: let the tab bar logic resume once the
+    // slide has finished, so the bar never flashes between the two screens.
+    LaunchedEffect(uri) {
+        if (SearchResultSession.swapInProgress) {
+            delay(450)
+            SearchResultSession.swapInProgress = false
+        }
+    }
+
     // Status-bar contrast — keep the icon contrast aligned with the app theme.
     if (activity != null) {
         // Captured during composition, before the SideEffect below paints the
@@ -986,6 +995,8 @@ fun PdfViewerScreen(
                                 IconButton(
                                     onClick = {
                                         SearchResultSession.neighbor(uri, -1)?.let {
+                                            SearchResultSession.direction = -1
+                                            SearchResultSession.swapInProgress = true
                                             onOpenOtherPdf(it.uri, it.page, it.filename, it.keyword, it.occurrence)
                                         }
                                     },
@@ -1009,6 +1020,8 @@ fun PdfViewerScreen(
                                 IconButton(
                                     onClick = {
                                         SearchResultSession.neighbor(uri, +1)?.let {
+                                            SearchResultSession.direction = 1
+                                            SearchResultSession.swapInProgress = true
                                             onOpenOtherPdf(it.uri, it.page, it.filename, it.keyword, it.occurrence)
                                         }
                                     },

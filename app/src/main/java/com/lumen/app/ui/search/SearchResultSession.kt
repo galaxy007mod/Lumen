@@ -1,5 +1,8 @@
 package com.lumen.app.ui.search
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.lumen.app.domain.model.SearchResult
 
 /**
@@ -35,6 +38,16 @@ object SearchResultSession {
             )
         }
     }
+
+    /** +1 when stepping forward through the results, -1 backward (drives the slide). */
+    @Volatile
+    var direction: Int = 1
+
+    /**
+     * True while the viewer is swapping to the previous/next PDF; the bottom tab bar
+     * stays hidden for the swap so it can't flash in between the two viewer screens.
+     */
+    var swapInProgress by mutableStateOf(false)
 
     fun clear() {
         docs = emptyList()
