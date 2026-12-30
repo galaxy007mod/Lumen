@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
-import androidx.compose.animation.core.Easing
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
@@ -331,14 +331,14 @@ private fun LumenScaffold(
                 route = PDF_VIEWER_ROUTE,
                 // Previous/next PDF: the same motion as a page turn in the viewer's
                 // horizontal scroll mode (PdfDocumentView.animateMatrixTo) — a pure
-                // sideways slide, 240 ms, decelerating, with a thin gap between the two
-                // documents and no fading. Every other way of arriving keeps the
+                // sideways slide with a long, soft landing (450 ms), with a thin gap
+                // between the two documents and no fading. Every other way of arriving keeps the
                 // NavHost default (null).
                 enterTransition = {
                     if (initialState.destination.route == PDF_VIEWER_ROUTE) {
                         val sign = if (com.lumen.app.ui.search.SearchResultSession.direction >= 0) 1 else -1
                         slideInHorizontally(
-                            animationSpec = tween(240, easing = PageTurnEasing),
+                            animationSpec = tween(450, easing = PageTurnEasing),
                             initialOffsetX = { w -> sign * (w + w / 80) },
                         )
                     } else null
@@ -347,7 +347,7 @@ private fun LumenScaffold(
                     if (targetState.destination.route == PDF_VIEWER_ROUTE) {
                         val sign = if (com.lumen.app.ui.search.SearchResultSession.direction >= 0) 1 else -1
                         slideOutHorizontally(
-                            animationSpec = tween(240, easing = PageTurnEasing),
+                            animationSpec = tween(450, easing = PageTurnEasing),
                             targetOffsetX = { w -> -sign * (w + w / 80) },
                         )
                     } else null
@@ -403,5 +403,5 @@ private fun LumenScaffold(
     }
 }
 
-/** Android's DecelerateInterpolator(1f): 1 - (1 - t)^2 — what the horizontal page turn uses. */
-private val PageTurnEasing = Easing { t -> 1f - (1f - t) * (1f - t) }
+/** Material "emphasized decelerate": quick start, long gentle landing. */
+private val PageTurnEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)

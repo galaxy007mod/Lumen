@@ -95,6 +95,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -440,6 +441,7 @@ fun PdfViewerScreen(
     val canvasBackground = MaterialTheme.colorScheme.surfaceVariant.toArgb()
     val canvasDivider = MaterialTheme.colorScheme.outlineVariant.toArgb()
     val statusBarColor = statusBarScrimColor.toArgb()
+    val currentOnOpenOtherPdf by rememberUpdatedState(onOpenOtherPdf)
     var topBarHeightPx by remember { mutableIntStateOf(0) }
     // Smallest bar height seen = the bar without its search / brightness rows.
     var topBarBasePx by remember { mutableIntStateOf(0) }
@@ -950,6 +952,16 @@ fun PdfViewerScreen(
                                         override fun onScrollActivityChanged(active: Boolean) {
                                             scrollActivity = active
                                         }
+                                        // Dragged past the page edge: step to the previous/next PDF.
+                                        override fun onEdgeSwipe(direction: Int) {
+                                            SearchResultSession.neighbor(uri, direction)?.let {
+                                                SearchResultSession.direction = direction
+                                                SearchResultSession.swapInProgress = true
+                                                currentOnOpenOtherPdf(
+                                                    it.uri, it.page, it.filename, it.keyword, it.occurrence,
+                                                )
+                                            }
+                                        }
                                     })
                                     v.setCanvasColors(canvasBackground, canvasDivider)
                                     if (state is PdfViewerViewModel.DocumentState.Loaded &&
@@ -963,6 +975,8 @@ fun PdfViewerScreen(
                                 }
                             },
                             update = { v -> v.setCanvasColors(canvasBackground, canvasDivider) },
+                                    v.edgeSwipeEnabled = SearchResultSession.indexOf(uri) >= 0 &&
+                                        SearchResultSession.docs.size > 1
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
