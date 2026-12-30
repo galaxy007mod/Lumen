@@ -974,9 +974,13 @@ fun PdfViewerScreen(
                                     }
                                 }
                             },
-                            update = { v -> v.setCanvasColors(canvasBackground, canvasDivider) },
-                                    v.edgeSwipeEnabled = SearchResultSession.indexOf(uri) >= 0 &&
-                                        SearchResultSession.docs.size > 1
+                            update = { v ->
+                                v.setCanvasColors(canvasBackground, canvasDivider)
+                                // Edge-drag to the previous/next PDF only when this document
+                                // belongs to the search the reader came from.
+                                v.edgeSwipeEnabled = SearchResultSession.indexOf(uri) >= 0 &&
+                                    SearchResultSession.docs.size > 1
+                            },
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
