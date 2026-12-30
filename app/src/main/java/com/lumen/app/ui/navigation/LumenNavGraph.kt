@@ -9,11 +9,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
-import androidx.compose.animation.AnimatedContentTransitionScope
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -330,25 +329,27 @@ private fun LumenScaffold(
             composable(Screen.Settings.route) { SettingsScreen(appliedNavLayout = layoutMode) }
             composable(
                 route = PDF_VIEWER_ROUTE,
-                // Previous/next PDF: the new document slides in from the side it was
-                // stepped toward while the old one slides out. Every other way of
-                // arriving keeps the NavHost default (null).
+                // Previous/next PDF: the same motion as a page turn in the viewer's
+                // horizontal scroll mode (PdfDocumentView.animateMatrixTo) — a pure
+                // sideways slide, 240 ms, decelerating, with a thin gap between the two
+                // documents and no fading. Every other way of arriving keeps the
+                // NavHost default (null).
                 enterTransition = {
                     if (initialState.destination.route == PDF_VIEWER_ROUTE) {
-                        val towards = if (com.lumen.app.ui.search.SearchResultSession.direction >= 0)
-                            AnimatedContentTransitionScope.SlideDirection.Left
-                        else AnimatedContentTransitionScope.SlideDirection.Right
-                        slideIntoContainer(towards, tween(280, easing = FastOutSlowInEasing)) +
-                            fadeIn(tween(280))
+                        val sign = if (com.lumen.app.ui.search.SearchResultSession.direction >= 0) 1 else -1
+                        slideInHorizontally(
+                            animationSpec = tween(240, easing = PageTurnEasing),
+                            initialOffsetX = { w -> sign * (w + w / 80) },
+                        )
                     } else null
                 },
                 exitTransition = {
                     if (targetState.destination.route == PDF_VIEWER_ROUTE) {
-                        val towards = if (com.lumen.app.ui.search.SearchResultSession.direction >= 0)
-                            AnimatedContentTransitionScope.SlideDirection.Left
-                        else AnimatedContentTransitionScope.SlideDirection.Right
-                        slideOutOfContainer(towards, tween(280, easing = FastOutSlowInEasing)) +
-                            fadeOut(tween(200))
+                        val sign = if (com.lumen.app.ui.search.SearchResultSession.direction >= 0) 1 else -1
+                        slideOutHorizontally(
+                            animationSpec = tween(240, easing = PageTurnEasing),
+                            targetOffsetX = { w -> -sign * (w + w / 80) },
+                        )
                     } else null
                 },
                 arguments = listOf(
@@ -401,3 +402,6 @@ private fun LumenScaffold(
         }
     }
 }
+
+/** Android's DecelerateInterpolator(1f): 1 - (1 - t)^2 — what the horizontal page turn uses. */
+private val PageTurnEasing = Easing { t -> 1f - (1f - t) * (1f - t) }
