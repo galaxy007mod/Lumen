@@ -133,6 +133,10 @@ import com.lumen.app.ui.theme.Terracotta
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
+import android.view.animation.AccelerateInterpolator
+import android.view.animation.PathInterpolator
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
@@ -442,6 +446,52 @@ fun PdfViewerScreen(
     val canvasDivider = MaterialTheme.colorScheme.outlineVariant.toArgb()
     val statusBarColor = statusBarScrimColor.toArgb()
     val currentOnOpenOtherPdf by rememberUpdatedState(onOpenOtherPdf)
+
+    // ── Previous / next PDF: the PDF itself slides ──────────────────────────
+    // The current page view slides out, the screen is replaced, and the new page
+    // view slides in once its document is attached — the toolbar stays put, so it
+    // reads as one PDF handing over to the next, not the whole app sliding.
+    var slideState by remember { mutableIntStateOf(if (SearchResultSession.swapInProgress) 1 else 0) }
+    var slidePositioned by remember { mutableStateOf(false) }
+    var slideReady by remember { mutableStateOf(false) }
+    LaunchedEffect(slidePositioned, slideReady) {
+        if (slideState == 1 && slidePositioned && slideReady) {
+            slideState = 2
+            pdfDocView.value?.animate()
+                ?.translationX(0f)
+                ?.setDuration(420)
+                ?.setInterpolator(PathInterpolator(0.05f, 0.7f, 0.1f, 1f))
+                ?.start()
+        }
+    }
+    LaunchedEffect(Unit) {
+        // Never leave the new view parked off-screen if the document is slow or fails.
+        if (slideState == 1) {
+            delay(1500)
+            slideReady = true
+        }
+    }
+    val swapToNeighbor: (Int) -> Unit = swap@{ delta ->
+        if (SearchResultSession.swapInProgress) return@swap
+        val target = SearchResultSession.neighbor(uri, delta) ?: return@swap
+        SearchResultSession.direction = delta
+        SearchResultSession.swapInProgress = true
+        val view = pdfDocView.value
+        scope.launch {
+            if (view != null && view.width > 0) {
+                suspendCancellableCoroutine<Unit> { cont ->
+                    view.animate()
+                        .translationX(-delta * view.width * 1.02f)
+                        .setDuration(240)
+                        .setInterpolator(AccelerateInterpolator(1.3f))
+                        .withEndAction { if (cont.isActive) cont.resume(Unit) }
+                        .start()
+                    cont.invokeOnCancellation { view.animate().cancel() }
+                }
+            }
+            currentOnOpenOtherPdf(target.uri, target.page, target.filename, target.keyword, target.occurrence)
+        }
+    }
     var topBarHeightPx by remember { mutableIntStateOf(0) }
     // Smallest bar height seen = the bar without its search / brightness rows.
     var topBarBasePx by remember { mutableIntStateOf(0) }
@@ -501,7 +551,7 @@ fun PdfViewerScreen(
     // slide has finished, so the bar never flashes between the two screens.
     LaunchedEffect(uri) {
         if (SearchResultSession.swapInProgress) {
-            delay(450)
+            delay(1000)
             SearchResultSession.swapInProgress = false
         }
     }
@@ -696,6 +746,7 @@ fun PdfViewerScreen(
                 v.wordProvider = { page -> viewModel.wordsForPage(page) }
                 v.setScrollHorizontal(scrollHorizontal)
                 pageCount.intValue = state.renderer.pageCount
+                slideReady = true
             }
             else -> Unit
         }
@@ -911,6 +962,22 @@ fun PdfViewerScreen(
                             factory = { ctx ->
                                 PdfDocumentView(ctx).also { v ->
                                     pdfDocView.value = v
+                                    if (slideState == 1) {
+                                        v.alpha = 0f
+                                        v.addOnLayoutChangeListener(object : android.view.View.OnLayoutChangeListener {
+                                            override fun onLayoutChange(
+                                                view: android.view.View, l: Int, t: Int, r: Int, b: Int,
+                                                ol: Int, ot: Int, or2: Int, ob: Int,
+                                            ) {
+                                                if (view.width <= 0) return
+                                                view.removeOnLayoutChangeListener(this)
+                                                view.translationX =
+                                                    SearchResultSession.direction * view.width * 1.02f
+                                                view.alpha = 1f
+                                                slidePositioned = true
+                                            }
+                                        })
+                                    }
                                     v.setListener(object : PdfDocumentView.Listener {
                                         override fun onPageChanged(currentPage: Int, totalPages: Int) {
                                             displayPage.intValue = currentPage
@@ -952,16 +1019,6 @@ fun PdfViewerScreen(
                                         override fun onScrollActivityChanged(active: Boolean) {
                                             scrollActivity = active
                                         }
-                                        // Dragged past the page edge: step to the previous/next PDF.
-                                        override fun onEdgeSwipe(direction: Int) {
-                                            SearchResultSession.neighbor(uri, direction)?.let {
-                                                SearchResultSession.direction = direction
-                                                SearchResultSession.swapInProgress = true
-                                                currentOnOpenOtherPdf(
-                                                    it.uri, it.page, it.filename, it.keyword, it.occurrence,
-                                                )
-                                            }
-                                        }
                                     })
                                     v.setCanvasColors(canvasBackground, canvasDivider)
                                     if (state is PdfViewerViewModel.DocumentState.Loaded &&
@@ -974,13 +1031,7 @@ fun PdfViewerScreen(
                                     }
                                 }
                             },
-                            update = { v ->
-                                v.setCanvasColors(canvasBackground, canvasDivider)
-                                // Edge-drag to the previous/next PDF only when this document
-                                // belongs to the search the reader came from.
-                                v.edgeSwipeEnabled = SearchResultSession.indexOf(uri) >= 0 &&
-                                    SearchResultSession.docs.size > 1
-                            },
+                            update = { v -> v.setCanvasColors(canvasBackground, canvasDivider) },
                             modifier = Modifier.fillMaxSize(),
                         )
                     }
@@ -1011,13 +1062,7 @@ fun PdfViewerScreen(
                                 modifier = Modifier.padding(horizontal = 4.dp),
                             ) {
                                 IconButton(
-                                    onClick = {
-                                        SearchResultSession.neighbor(uri, -1)?.let {
-                                            SearchResultSession.direction = -1
-                                            SearchResultSession.swapInProgress = true
-                                            onOpenOtherPdf(it.uri, it.page, it.filename, it.keyword, it.occurrence)
-                                        }
-                                    },
+                                    onClick = { swapToNeighbor(-1) },
                                     modifier = Modifier.size(40.dp),
                                 ) {
                                     Icon(
@@ -1036,13 +1081,7 @@ fun PdfViewerScreen(
                                     modifier = Modifier.padding(horizontal = 4.dp),
                                 )
                                 IconButton(
-                                    onClick = {
-                                        SearchResultSession.neighbor(uri, +1)?.let {
-                                            SearchResultSession.direction = 1
-                                            SearchResultSession.swapInProgress = true
-                                            onOpenOtherPdf(it.uri, it.page, it.filename, it.keyword, it.occurrence)
-                                        }
-                                    },
+                                    onClick = { swapToNeighbor(1) },
                                     modifier = Modifier.size(40.dp),
                                 ) {
                                     Icon(

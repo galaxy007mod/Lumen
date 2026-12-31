@@ -63,21 +63,9 @@ class PdfDocumentView @JvmOverloads constructor(
         /** True while the fast-scroll thumb is being dragged or a fling is
          *  running — the chrome layer yields to the thumb during scroll. */
         fun onScrollActivityChanged(active: Boolean) {}
-        /** The page was dragged sideways past its edge and released far enough:
-         *  +1 = next document, -1 = previous document. */
-        fun onEdgeSwipe(direction: Int) {}
     }
 
     private var listener: Listener? = null
-
-    /** When true, dragging the page sideways past its left/right edge and releasing
-     *  past a threshold reports [Listener.onEdgeSwipe]. Set by the host. */
-    var edgeSwipeEnabled: Boolean = false
-
-    // Accumulated sideways overscroll of the current drag: > 0 = dragged right past
-    // the left edge (previous document), < 0 = dragged left past the right edge (next).
-    private var edgePull = 0f
-    private var edgeArmed = false
     private var renderer: MuPdfPageRenderer? = null
 
     private val matrix = Matrix()
@@ -593,15 +581,10 @@ class PdfDocumentView @JvmOverloads constructor(
         if (event.action == MotionEvent.ACTION_DOWN) {
             scroller.forceFinished(true)
             animator?.cancel()
-            animate().cancel()
-            edgePull = 0f
-            edgeArmed = false
-            translationX = 0f
         }
         if (event.actionMasked == MotionEvent.ACTION_UP ||
             event.actionMasked == MotionEvent.ACTION_CANCEL
         ) {
-            if (finishEdgePull(event.actionMasked == MotionEvent.ACTION_UP)) return true
 
             // Drag released without a fling (onFling already ran if there was one,
             // setting flingJob or the pager animator) — settle on the nearest page.
@@ -612,51 +595,6 @@ class PdfDocumentView @JvmOverloads constructor(
             }
         }
         return handled || super.onTouchEvent(event)
-    }
-
-    /**
-     * Called for every drag step with how far the drag wanted to go sideways past
-     * the clamp (px). Builds up the pull, shifts the view with resistance as visual
-     * feedback and ticks once when the pull is long enough to count.
-     */
-    private fun trackEdgePull(overscrollX: Float, dx: Float, dy: Float) {
-        if (!edgeSwipeEnabled) return
-        // Only a mostly-sideways drag counts; a vertical scroll never pulls.
-        if (overscrollX == 0f || abs(dx) < 1.2f * abs(dy)) {
-            if (overscrollX == 0f) {
-                // Moved back inside the page: let the pull relax.
-                edgePull = 0f
-                edgeArmed = false
-                translationX = 0f
-            }
-            return
-        }
-        if (edgePull != 0f && (edgePull > 0f) != (overscrollX > 0f)) edgePull = 0f
-        edgePull += overscrollX
-        val limit = width * 0.3f
-        translationX = (edgePull * 0.45f).coerceIn(-limit, limit)
-        val armed = abs(edgePull) >= edgePullThreshold()
-        if (armed && !edgeArmed) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-        edgeArmed = armed
-    }
-
-    private fun edgePullThreshold(): Float = max(width * 0.22f, 96f * density)
-
-    /** Release: fire the document swap if the pull was long enough, else spring back. */
-    private fun finishEdgePull(released: Boolean): Boolean {
-        val pull = edgePull
-        val armed = edgeArmed
-        edgePull = 0f
-        edgeArmed = false
-        if (translationX == 0f && pull == 0f) return false
-        if (released && armed && edgeSwipeEnabled) {
-            translationX = 0f
-            listener?.onEdgeSwipe(if (pull < 0f) 1 else -1)
-            return true
-        }
-        animate().cancel()
-        animate().translationX(0f).setDuration(240).setInterpolator(DecelerateInterpolator()).start()
-        return false
     }
 
     private fun maybeSnapHorizontal() {
@@ -1222,11 +1160,7 @@ class PdfDocumentView @JvmOverloads constructor(
             distanceY: Float,
         ): Boolean {
             matrix.postTranslate(-distanceX, -distanceY)
-            matrix.getValues(matrixValues)
-            val wantedTx = matrixValues[Matrix.MTRANS_X]
             clampMatrix()
-            matrix.getValues(matrixValues)
-            trackEdgePull(wantedTx - matrixValues[Matrix.MTRANS_X], distanceX, distanceY)
             invalidate()
             maybeEmitPageChange()
             pokeScrollbar()

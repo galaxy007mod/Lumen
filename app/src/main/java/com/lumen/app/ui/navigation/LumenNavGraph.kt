@@ -9,10 +9,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -329,28 +327,13 @@ private fun LumenScaffold(
             composable(Screen.Settings.route) { SettingsScreen(appliedNavLayout = layoutMode) }
             composable(
                 route = PDF_VIEWER_ROUTE,
-                // Previous/next PDF: the same motion as a page turn in the viewer's
-                // horizontal scroll mode (PdfDocumentView.animateMatrixTo) — a pure
-                // sideways slide with a long, soft landing (450 ms), with a thin gap
-                // between the two documents and no fading. Every other way of arriving keeps the
-                // NavHost default (null).
+                // Previous/next PDF swaps happen with NO screen transition: the page view
+                // animates itself (PdfViewerScreen), so the toolbar doesn't slide with it.
                 enterTransition = {
-                    if (initialState.destination.route == PDF_VIEWER_ROUTE) {
-                        val sign = if (com.lumen.app.ui.search.SearchResultSession.direction >= 0) 1 else -1
-                        slideInHorizontally(
-                            animationSpec = tween(450, easing = PageTurnEasing),
-                            initialOffsetX = { w -> sign * (w + w / 80) },
-                        )
-                    } else null
+                    if (initialState.destination.route == PDF_VIEWER_ROUTE) EnterTransition.None else null
                 },
                 exitTransition = {
-                    if (targetState.destination.route == PDF_VIEWER_ROUTE) {
-                        val sign = if (com.lumen.app.ui.search.SearchResultSession.direction >= 0) 1 else -1
-                        slideOutHorizontally(
-                            animationSpec = tween(450, easing = PageTurnEasing),
-                            targetOffsetX = { w -> -sign * (w + w / 80) },
-                        )
-                    } else null
+                    if (targetState.destination.route == PDF_VIEWER_ROUTE) ExitTransition.None else null
                 },
                 arguments = listOf(
                     navArgument("uri") { type = NavType.StringType; defaultValue = "" },
@@ -402,6 +385,3 @@ private fun LumenScaffold(
         }
     }
 }
-
-/** Material "emphasized decelerate": quick start, long gentle landing. */
-private val PageTurnEasing = CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f)

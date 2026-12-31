@@ -50,6 +50,7 @@ fun DocumentsScreen(
     val customTitles by libraryViewModel.customTitles.collectAsState()
     val lastPages by libraryViewModel.lastPages.collectAsState()
     val lostPermissionFolders by libraryViewModel.lostPermissionFolders.collectAsState()
+    val ignoredUris by libraryViewModel.ignoredUris.collectAsState()
     var gridMode by rememberSaveable { mutableStateOf(true) }
     var bookmarkedOnly by rememberSaveable { mutableStateOf(false) }
     // URI, not entity: survives rotation (rememberSaveable) and re-resolves
@@ -98,9 +99,11 @@ fun DocumentsScreen(
                 IndexHealthCard(
                     documents = documents,
                     folderStats = folderStats,
+                    ignoredUris = ignoredUris,
                     onReindexFolder = { libraryViewModel.reindexFolder(it) },
                     onOpenDocument = { doc -> onOpenDocument(doc.uri, doc.filename, 0) },
                     onRetryDocument = { libraryViewModel.retryDocument(it) },
+                    onIgnoreDocument = { libraryViewModel.ignoreDocument(it) },
                 )
             }
             if (documents.isNotEmpty()) {

@@ -16,6 +16,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.lumen.app.R
+import com.lumen.app.data.IgnoredDocuments
 import com.lumen.app.data.db.dao.DocumentDao
 import com.lumen.app.data.db.dao.PageDao
 import com.lumen.app.data.db.dao.PageTextDao
@@ -38,7 +39,12 @@ import com.lumen.app.data.pdf.PdfTextExtractor
 import com.lumen.app.data.text.TextNormalizer
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -94,17 +100,33 @@ class IndexWorker @AssistedInject constructor(
             return@withContext Result.success()
         }
 
+        IgnoredDocuments.load(context)
         pdfs.forEachIndexed { index, pdf ->
+            val pdfUriStr = pdf.uri.toString()
+            // "Ignore" on a pending file: leave it out of this pass entirely. It is
+            // still in `seen` below, so it is not mistaken for a vanished file.
+            if (IgnoredDocuments.contains(pdfUriStr)) return@forEachIndexed
             setProgress(workDataOf(KEY_PROGRESS to index, KEY_TOTAL to pdfs.size))
             setForeground(buildForegroundInfo("${index + 1} / ${pdfs.size}: ${pdf.filename}"))
             val completed = try {
                 withTimeoutOrNull(indexTimeoutMs(pdf.sizeBytes)) {
-                    indexPdf(pdf, treeUri = folderUri.toString(), force = force)
+                    coroutineScope {
+                        // Ignoring the file that is being indexed right now abandons it.
+                        val watcher = launch {
+                            IgnoredDocuments.uris.first { pdfUriStr in it }
+                            this@coroutineScope.cancel(CancellationException("ignored by user"))
+                        }
+                        try {
+                            indexPdf(pdf, treeUri = folderUri.toString(), force = force)
+                        } finally {
+                            watcher.cancel()
+                        }
+                    }
                 } != null
             } catch (_: Exception) {
                 false
             }
-            if (!completed) {
+            if (!completed && !IgnoredDocuments.contains(pdfUriStr)) {
                 documentDao.getByUri(pdf.uri.toString())?.id?.let { docId ->
                     documentDao.updateStatus(docId, DocumentEntity.STATUS_ERROR)
                 }

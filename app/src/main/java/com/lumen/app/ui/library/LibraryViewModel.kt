@@ -1,5 +1,6 @@
 package com.lumen.app.ui.library
 
+import android.content.Context
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -12,6 +13,7 @@ import com.lumen.app.data.db.dao.DocumentTitleDao
 import com.lumen.app.data.db.dao.FolderStatsRow
 import com.lumen.app.data.db.dao.PageDao
 import com.lumen.app.data.db.entity.BookmarkEntity
+import com.lumen.app.data.IgnoredDocuments
 import com.lumen.app.data.db.entity.DocumentEntity
 import com.lumen.app.data.db.entity.DocumentTitleEntity
 import com.lumen.app.data.fs.SafRepository
@@ -21,6 +23,7 @@ import com.lumen.app.domain.usecase.AddFolderUseCase
 import com.lumen.app.domain.usecase.RenameDocumentFileUseCase
 import com.lumen.app.worker.IndexWorker
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -48,6 +51,7 @@ class LibraryViewModel @Inject constructor(
     private val bookmarkDao: BookmarkDao,
     private val documentTitleDao: DocumentTitleDao,
     private val safRepository: SafRepository,
+    @ApplicationContext private val appContext: Context,
     private val renameDocumentFileUseCase: RenameDocumentFileUseCase,
     @ApplicationScope private val appScope: CoroutineScope,
 ) : ViewModel() {
@@ -102,6 +106,17 @@ class LibraryViewModel @Inject constructor(
             ExistingWorkPolicy.KEEP,
             IndexWorker.buildRequest(parsed),
         )
+    }
+
+    // Pending files the user chose to stop waiting for (see IgnoredDocuments).
+    val ignoredUris: StateFlow<Set<String>> = IgnoredDocuments.uris
+
+    init {
+        IgnoredDocuments.load(appContext)
+    }
+
+    fun ignoreDocument(doc: DocumentEntity) {
+        IgnoredDocuments.ignore(appContext, doc.uri)
     }
 
     // Document detail sheet

@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -126,6 +127,7 @@ fun LibraryScreen(
     val folders = foldersOrNull.orEmpty()
     val isIndexing by viewModel.isIndexing.collectAsState()
     val lostPermissionFolders by viewModel.lostPermissionFolders.collectAsState()
+    val ignoredUris by viewModel.ignoredUris.collectAsState()
     val folderStats by viewModel.folderStats.collectAsState()
     val sortOrder by viewModel.sortOrder.collectAsState()
     val bookmarkCounts by viewModel.bookmarkCounts.collectAsState()
@@ -220,9 +222,11 @@ fun LibraryScreen(
                 IndexHealthCard(
                     documents = documents,
                     folderStats = folderStats,
+                    ignoredUris = ignoredUris,
                     onReindexFolder = { viewModel.reindexFolder(it) },
                     onOpenDocument = { doc -> onOpenDocument(doc.uri, doc.filename, 0) },
                     onRetryDocument = { viewModel.retryDocument(it) },
+                    onIgnoreDocument = { viewModel.ignoreDocument(it) },
                 )
 
                 LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -309,9 +313,11 @@ private fun IndexingBottomBar() {
 internal fun IndexHealthCard(
     documents: List<DocumentEntity>,
     folderStats: List<FolderStatsRow>,
+    ignoredUris: Set<String> = emptySet(),
     onReindexFolder: (String) -> Unit,
     onOpenDocument: (DocumentEntity) -> Unit,
     onRetryDocument: (DocumentEntity) -> Unit,
+    onIgnoreDocument: (DocumentEntity) -> Unit = {},
 ) {
     val counts = LibraryCounts(
         total = documents.size,
@@ -320,13 +326,18 @@ internal fun IndexHealthCard(
             it.status == DocumentEntity.STATUS_ENCRYPTED || it.status == DocumentEntity.STATUS_ERROR
         },
         pending = documents.count {
-            it.status == DocumentEntity.STATUS_PENDING || it.status == DocumentEntity.STATUS_INDEXING
+            (it.status == DocumentEntity.STATUS_PENDING || it.status == DocumentEntity.STATUS_INDEXING) &&
+                it.uri !in ignoredUris
         },
     )
     // @spec LIB-CNT-004 — the empty-library state replaces the card entirely.
     val sentence = counts.summarySentence() ?: return
     val encrypted = documents.filter { it.status == DocumentEntity.STATUS_ENCRYPTED }
     val errored = documents.filter { it.status == DocumentEntity.STATUS_ERROR }
+    val pendingDocs = documents.filter {
+        (it.status == DocumentEntity.STATUS_PENDING || it.status == DocumentEntity.STATUS_INDEXING) &&
+            it.uri !in ignoredUris
+    }
     var expanded by rememberSaveable { mutableStateOf(false) }
 
     Surface(
@@ -457,10 +468,58 @@ internal fun IndexHealthCard(
                         }
                     }
                 }
+
+                // Pending files, each with "Ignore": the index worker then skips it (or
+                // abandons it if it is being indexed right now), carries on with the rest of
+                // the folder and finishes by removing files that no longer exist.
+                pendingDocs.take(PENDING_ROWS_SHOWN).forEach { doc ->
+                    Spacer(Modifier.height(10.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.Schedule,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = doc.filename,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (doc.status == DocumentEntity.STATUS_INDEXING) "Indexing…" else "Pending",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(onClick = { onIgnoreDocument(doc) }) {
+                            Text("Ignore", color = Terracotta, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                if (pendingDocs.size > PENDING_ROWS_SHOWN) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = "+${pendingDocs.size - PENDING_ROWS_SHOWN} more pending",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }
 }
+
+private const val PENDING_ROWS_SHOWN = 40
 
 private fun formatCount(n: Int): String = when {
     n >= 1_000_000 -> DecimalFormat("0.0M").format(n / 1_000_000.0)
