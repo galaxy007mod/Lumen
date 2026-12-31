@@ -18,6 +18,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -387,6 +390,14 @@ internal fun IndexHealthCard(
             }
 
             if (expanded) {
+              // The detail (folders, failed files, pending files) can run to hundreds of
+              // rows; give it its own bounded, scrollable area so it never pushes past
+              // the screen where nothing can scroll it.
+              Column(
+                modifier = Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+              ) {
                 // @spec LIB-HLTH-003
                 folderStats.forEach { stat ->
                     Spacer(Modifier.height(10.dp))
@@ -514,6 +525,7 @@ internal fun IndexHealthCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+              }
             }
         }
     }
