@@ -101,13 +101,23 @@ class IndexWorker @AssistedInject constructor(
         }
 
         IgnoredDocuments.load(context)
+        var lastUiUpdateMs = 0L
         pdfs.forEachIndexed { index, pdf ->
             val pdfUriStr = pdf.uri.toString()
             // "Ignore" on a pending file: leave it out of this pass entirely. It is
             // still in `seen` below, so it is not mistaken for a vanished file.
             if (IgnoredDocuments.contains(pdfUriStr)) return@forEachIndexed
-            setProgress(workDataOf(KEY_PROGRESS to index, KEY_TOTAL to pdfs.size))
-            setForeground(buildForegroundInfo("${index + 1} / ${pdfs.size}: ${pdf.filename}"))
+            // Progress/notification writes cost a database write and a notification
+            // update each; for thousands of already-indexed files that is the bulk of a
+            // pass. Refresh at most ~1.4×/s, but always for big files (slow to index).
+            val nowMs = android.os.SystemClock.elapsedRealtime()
+            if (index == 0 || index == pdfs.lastIndex || nowMs - lastUiUpdateMs >= 700L ||
+                pdf.sizeBytes > 20L * 1024 * 1024
+            ) {
+                lastUiUpdateMs = nowMs
+                setProgress(workDataOf(KEY_PROGRESS to index, KEY_TOTAL to pdfs.size))
+                setForeground(buildForegroundInfo("${index + 1} / ${pdfs.size}: ${pdf.filename}"))
+            }
             val completed = try {
                 withTimeoutOrNull(indexTimeoutMs(pdf.sizeBytes)) {
                     coroutineScope {

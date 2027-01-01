@@ -25,6 +25,7 @@ import com.artifex.mupdf.fitz.android.AndroidDrawDevice
 import com.lumen.app.data.pdf.MuPdfGate
 import com.lumen.app.data.pdf.withMuPdfDocument
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -37,6 +38,9 @@ fun PdfThumbnail(
     targetWidthPx: Float = 96f,
     contentScale: ContentScale = ContentScale.Fit,
     alignment: Alignment = Alignment.Center,
+    // Wait this long (cache misses only) before rendering; the wait is cancelled if the
+    // thumbnail leaves the screen first, so fast scrolling doesn't queue useless renders.
+    loadDelayMs: Long = 0L,
 ) {
     val context = LocalContext.current
     val baseKey = ThumbnailCache.key(uriString, pageIndex)
@@ -52,6 +56,7 @@ fun PdfThumbnail(
             return@produceState
         }
         value = null
+        if (loadDelayMs > 0L) delay(loadDelayMs)
         val parsed = runCatching { Uri.parse(uriString) }.getOrNull()
         val rendered = if (parsed == null) null else withContext(Dispatchers.IO) {
             withMuPdfDocument(context, parsed) { doc ->

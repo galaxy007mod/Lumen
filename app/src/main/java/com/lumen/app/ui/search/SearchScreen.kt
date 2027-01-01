@@ -266,6 +266,7 @@ fun SearchScreen(
     val showHistory = isSearchFieldFocused && query.isBlank() && searchHistory.isNotEmpty()
     val activeFilterCount = (if (filters.folderIds.isNotEmpty()) 1 else 0) +
         (if (filters.ocrOnly) 1 else 0) +
+        (if (filters.filenameOnly) 1 else 0) +
         (if (filters.sortOrder != SortOrder.RELEVANCE) 1 else 0) +
         (if (filters.indexedWithin != IndexedWithin.ANY_TIME) 1 else 0)
 
@@ -302,6 +303,9 @@ fun SearchScreen(
             },
             onToggleOcrOnly = {
                 viewModel.filters.value = filters.copy(ocrOnly = !filters.ocrOnly)
+            },
+            onToggleFilenameOnly = {
+                viewModel.filters.value = filters.copy(filenameOnly = !filters.filenameOnly)
             },
             onResetSort = {
                 viewModel.filters.value = filters.copy(sortOrder = SortOrder.RELEVANCE)
@@ -889,9 +893,11 @@ private fun ResultGridCard(
                         uriString = result.uri,
                         pageIndex = result.pageNumber,
                         modifier = Modifier.fillMaxSize(),
-                        targetWidthPx = 420f,
+                        targetWidthPx = 360f,
                         contentScale = ContentScale.Crop,
                         alignment = Alignment.TopCenter,
+                        // Cards that only flash past while scrolling never start a render.
+                        loadDelayMs = 160L,
                     )
                     Text(
                         text = if (result.isFilenameMatch) "name" else "p. ${result.pageNumber + 1}",
@@ -930,17 +936,21 @@ private fun ResultGridCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = if (result.isFilenameMatch) {
+                    val onBackground = MaterialTheme.colorScheme.onBackground
+                    val snippetText = remember(result.lineId, result.snippet, onBackground) {
+                        if (result.isFilenameMatch) {
                             androidx.compose.ui.text.AnnotatedString(result.snippet)
                         } else {
                             buildHighlightedSnippet(
                                 snippet = result.snippet,
                                 highlights = result.snippetHighlights,
                                 highlightColor = AmberAccent.copy(alpha = 0.18f),
-                                highlightTextColor = MaterialTheme.colorScheme.onBackground,
+                                highlightTextColor = onBackground,
                             )
-                        },
+                        }
+                    }
+                    Text(
+                        text = snippetText,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 3,
@@ -1527,12 +1537,31 @@ private fun SearchFilterSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("File names only", style = MaterialTheme.typography.bodyMedium)
+                    Text("Search only in file names, not inside the PDFs", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Switch(
+                    checked = filters.filenameOnly,
+                    // Mutually exclusive with OCR-only: OCR pages are page text.
+                    onCheckedChange = { onFiltersChange(filters.copy(filenameOnly = it, ocrOnly = if (it) false else filters.ocrOnly)) },
+                )
+            }
+
+            HorizontalDivider()
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Column {
                     Text("OCR results only", style = MaterialTheme.typography.bodyMedium)
                     Text("Show only scanned pages", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Switch(
                     checked = filters.ocrOnly,
+                    enabled = !filters.filenameOnly,
                     onCheckedChange = { onFiltersChange(filters.copy(ocrOnly = it)) },
                 )
             }
@@ -1576,6 +1605,7 @@ private fun ActiveFiltersRow(
     availableFolders: Set<Uri>,
     onRemoveFolder: (String) -> Unit,
     onToggleOcrOnly: () -> Unit,
+    onToggleFilenameOnly: () -> Unit,
     onResetSort: () -> Unit,
     onResetIndexedWithin: () -> Unit,
     onClearAll: () -> Unit,
@@ -1603,6 +1633,14 @@ private fun ActiveFiltersRow(
                 selected = true,
                 onClick = onToggleOcrOnly,
                 label = { Text("OCR only") },
+            )
+        }
+
+        if (filters.filenameOnly) {
+            FilterChip(
+                selected = true,
+                onClick = onToggleFilenameOnly,
+                label = { Text("File names only") },
             )
         }
 

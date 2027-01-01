@@ -4,6 +4,8 @@ data class SearchFilters(
     // Stable folder identifiers (tree document IDs), not raw URI strings.
     val folderIds: Set<String> = emptySet(),
     val ocrOnly: Boolean = false,
+    // Match the query against file names only — never inside the PDFs.
+    val filenameOnly: Boolean = false,
     val sortOrder: SortOrder = SortOrder.RELEVANCE,
     val indexedWithin: IndexedWithin = IndexedWithin.ANY_TIME,
 )

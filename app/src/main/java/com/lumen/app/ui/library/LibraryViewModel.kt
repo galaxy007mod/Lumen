@@ -14,6 +14,7 @@ import com.lumen.app.data.db.dao.FolderStatsRow
 import com.lumen.app.data.db.dao.PageDao
 import com.lumen.app.data.db.entity.BookmarkEntity
 import com.lumen.app.data.IgnoredDocuments
+import com.lumen.app.data.throttleLatest
 import com.lumen.app.data.db.entity.DocumentEntity
 import com.lumen.app.data.db.entity.DocumentTitleEntity
 import com.lumen.app.data.fs.SafRepository
@@ -59,6 +60,7 @@ class LibraryViewModel @Inject constructor(
     // Null until the first emission so the UI can tell "loading" from "empty"
     // and not flash the no-folders state at a populated library.
     val documents: StateFlow<List<DocumentEntity>?> = libraryRepository.documents
+        .throttleLatest(750)
         .map<List<DocumentEntity>, List<DocumentEntity>?> { it }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
@@ -82,6 +84,7 @@ class LibraryViewModel @Inject constructor(
 
     // Per-folder index-health numbers (files · pages · OCR pages) for the card.
     val folderStats: StateFlow<List<FolderStatsRow>> = documentDao.observeFolderStats()
+        .throttleLatest(750)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** Raw-keyed reading positions (one bulk DataStore decode) for the progress

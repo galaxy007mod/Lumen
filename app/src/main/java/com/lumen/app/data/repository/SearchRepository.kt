@@ -52,7 +52,7 @@ class SearchRepository @Inject constructor(
 
         val minIndexedAt = filters.indexedWithin.cutoffMillis()
 
-        val rows = pageTextDao.searchPages(
+        val rows = if (filters.filenameOnly) emptyList() else pageTextDao.searchPages(
             query = sanitizedQuery,
             filterByFolder = if (filterByFolder) 1 else 0,
             treeUris = selectedTreeUris,
@@ -102,7 +102,7 @@ class SearchRepository @Inject constructor(
         // notes are prose like page text, not identifiers like filenames — so a
         // quoted phrase stays adjacent here too.
         // @spec SEARCH-NOTE-001
-        val noteRows = if (filters.ocrOnly || queryPhrases.isEmpty()) {
+        val noteRows = if (filters.ocrOnly || filters.filenameOnly || queryPhrases.isEmpty()) {
             emptyList()
         } else {
             bookmarkDao.noteSearchRows(
