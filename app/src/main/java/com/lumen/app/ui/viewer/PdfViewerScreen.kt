@@ -471,9 +471,13 @@ fun PdfViewerScreen(
             slideReady = true
         }
     }
+    // Per-screen guard: ignores a second tap while THIS screen is sliding out. It must
+    // not be global — the next screen starts with it clear, so its first tap works.
+    var swapRunning by remember { mutableStateOf(false) }
     val swapToNeighbor: (Int) -> Unit = swap@{ delta ->
-        if (SearchResultSession.swapInProgress) return@swap
+        if (swapRunning) return@swap
         val target = SearchResultSession.neighbor(uri, delta) ?: return@swap
+        swapRunning = true
         SearchResultSession.direction = delta
         SearchResultSession.swapInProgress = true
         val view = pdfDocView.value
@@ -612,25 +616,8 @@ fun PdfViewerScreen(
         }
     }
 
-    // Resume-at-last-page snackbar. The saved page is captured by the ViewModel
-    // before this session writes any progress, so this cannot race the first save.
-    LaunchedEffect(uri, isLoaded) {
-        if (!isLoaded || resumePromptShown) return@LaunchedEffect
-        val lastPage = viewModel.resumePage?.takeIf { it >= 0 } ?: return@LaunchedEffect
-        // Also compare against initialPage: restoring after process death already
-        // opens at the saved page, so offering to "resume" there is noise.
-        if (lastPage != pageNumber && lastPage != initialPage) {
-            resumePromptShown = true
-            val result = snackbarHostState.showSnackbar(
-                message = "Resume from p. ${lastPage + 1}",
-                actionLabel = "Go",
-            )
-            if (result == SnackbarResult.ActionPerformed) {
-                pdfDocView.value?.jumpToPage(lastPage, animate = true)
-                displayPage.intValue = lastPage
-            }
-        }
-    }
+    // The "Resume from p. N" snackbar is intentionally disabled: the viewer just opens
+    // where the reader asked (search hit / page argument) and never offers a jump.
 
     // Debounced occurrence enumeration. The first run (the keyword the viewer was
     // opened with) carries the tapped page + occurrence so it opens on the exact
